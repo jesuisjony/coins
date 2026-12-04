@@ -12,6 +12,7 @@
 
 ## Decisions not in the repo
 
+- Open PRs ready, not as drafts, and enable auto-merge (`gh pr merge --auto --squash`).
 - Never weaken, skip or delete a test to make CI pass. If a test blocks you, stop and report it.
 - If `main` is red, fix it first.
 - Merge the base into a head branch instead of rebasing, except when restacking a child after its parent merges.
@@ -22,4 +23,3 @@
 - Formal verification stays declined unless Jhonny asks for it.
 - Never rewrite the published v1 and v2 tables.
 - Never commit `WORKER_*` values.
-- When opening a PR, enable auto-merge (`gh pr merge --auto --squash`).
