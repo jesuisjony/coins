@@ -2,18 +2,8 @@ name: ci
 
 on:
   pull_request:
-    paths:
-      - scripts/**
-      - data/**
-      - row_counts.json
-      - .github/workflows/**
   push:
     branches: [main]
-    paths:
-      - scripts/**
-      - data/**
-      - row_counts.json
-      - .github/workflows/**
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
