@@ -54,6 +54,20 @@ The collection host so far is a laptop in South America, about 0.4–0.6 s from 
 5. Every week, copy `data/*_poll_log.csv`, `data/perp_limits_snapshots.csv` and `raw/forward/book/` back, rerun the v3 build, and commit on a `chore/` branch through a PR (never directly to main).
 6. Each log line has a UTC timestamp, and every 10 minutes the poller writes a heartbeat with poll and error counts. A gap in heartbeats means the poller was down for that interval, so treat no rows in that gap as "not observed", not "no notice".
 
+## Paper run
+
+`scripts/31_paper_run.py` paper-trades the fast long from the final report on every listing notice in the poll logs. It places no order, holds no key and makes no network call.
+
+1. Run it after the pollers have written `data/*_poll_log.csv` and `raw/forward/book/`, from the repo root:
+   ```
+   .venv/bin/python scripts/31_paper_run.py
+   ```
+   `--data`, `--books` and `--ledger` override the default paths `data`, `raw/forward/book` and `out/paper_ledger.jsonl`.
+2. For each listing notice and symbol, it enters at the first book mid at or after the later of the notice time plus the delay and `first_seen_ms`. It exits at the first mid at or after the entry plus the hold, and subtracts the study's round-trip cost (`COST` in `scripts/final_common.py`). It prices Binance spot, else the USD-M perp.
+3. The delay and hold come from `scripts/final_reference_values.csv`: the `L` and `hold_min` filters of `Upbit KRW tick 1 s 5 min: median`, `Bithumb official tick 1 s 5 min: median` and `Binance spot prior perp tick 1 s: median`.
+4. Each trade is appended to the ledger once, keyed by exchange, notice and symbol, so a rerun adds only new trades. A notice with no symbol or no entry or exit mid is skipped and counted.
+5. It prints, by exchange, the trades in the ledger, their median net return, and the notices skipped for missing prices in this run.
+
 ## Final report
 
 The final report needs only `data/` and no network access.
