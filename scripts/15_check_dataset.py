@@ -28,6 +28,10 @@ for name,n in counts.items():
         fail.append(f'{name}: rows without collection_batch v3')
 ev=pd.read_parquet('data/events.parquet')
 if ev.event_id.duplicated().any(): fail.append('events: duplicate event_id')
+cb=pd.read_parquet('data/coinbase_ext_at_ann.parquet'); xe=pd.read_parquet('data/excluded_events.parquet')
+known=set(cb[cb.already_trading_elsewhere.notna()].event_id)|set(xe[xe.exchange.eq('Coinbase')&xe.analysis.eq('announcement')].event_id)
+miss=ev[ev.exchange.eq('Coinbase')&~ev.event_id.isin(known)]
+if len(miss): fail.append(f'coinbase_ext_at_ann: {len(miss)} Coinbase events with no already_trading_elsewhere and no announcement exclusion')
 def same(x,y):
     xn,yn=x.isna(),y.isna()
     if x.name and str(x.name).endswith('_ms'):
