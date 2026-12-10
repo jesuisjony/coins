@@ -69,6 +69,7 @@ Every timestamp is UTC epoch milliseconds in an integer column whose name ends i
 | dex_swaps | 69,832 | On-chain swaps, 2 min before to 10 min after, for 57 events (Ethereum, Base, recent BSC) |
 | perp_limits_snapshots | grows daily | Binance and Bybit USDT-perp limits: leverage, order and position caps, funding interval and caps |
 | bithumb_wayback_notices | 2,564 | Every Bithumb notice found in Wayback captures of feed.bithumb.com, with Bithumb's own publication time |
+| coinbase_ext_at_ann | 226 | Whether each Coinbase listing already traded on another venue at its announcement, with the rule used for the other exchanges (v4) |
 
 ## v2 collection (2026-11-13)
 Every table that got new rows has a `collection_batch` column (`v1` or `v2`). v1 values are unchanged, with two exceptions where an official announcement time replaced the old one:
@@ -196,7 +197,7 @@ v3 rows carry `collection_batch = "v3"`. No v1 or v2 row changed. The only excep
 ## Limits
 - **Survivorship**: markets delisted on Upbit, Bithumb or Coinbase return no candles, so losers are under-represented. See `excluded_events`.
 - **Bithumb** v1 events (Apr–Nov 2026) use third-party times, except DNA. The v3 events (2024–2025) use Bithumb's own archived times. See `announcement_time_official`.
-- **Coinbase** v1 events had no announcement times. v2 adds official status-page times, but we didn't check whether its coins already traded elsewhere.
+- **Coinbase** v1 events had no announcement times. v2 adds official status-page times for 226 of 234 events. For those 226, `coinbase_ext_at_ann` records whether the coin already traded on another venue: 146 did. The 8 without a time are in `excluded_events`. `events_metrics.already_trading_elsewhere` stays False for every Coinbase row, and `ann_ext_*` stays empty, because v1 and v2 rows are not rewritten.
 - **Resolution**: 1-minute candles can't resolve fills inside a minute. Only the aggTrades table can.
 - **Upbit notice times** have 1-second precision.
 - **Sample size**: groups are small (13–93 events) and come from a single year. Nothing here is a validated trading strategy.

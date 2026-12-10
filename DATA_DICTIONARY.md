@@ -80,7 +80,7 @@ All `*_ms` columns: UTC epoch milliseconds (nullable integer). Returns are fract
 | `measurement_market` | str | Listing market measured |
 | `external_venue_at_announcement` | str | Venue used for ann_ext_* (coin already trading there) |
 | `external_market` | str | External market symbol |
-| `already_trading_elsewhere` | bool | External venue had >=3 candles in 3h before announcement |
+| `already_trading_elsewhere` | bool | External venue had >=3 candles in 3h before announcement. Coinbase rows are always False because the check was skipped. See coinbase_ext_at_ann |
 | `outlier_flag` | bool | peak > +200% or |24h| > 100% at either entry |
 | `record_source` | str | historical (public feeds) or coinsentry (our alert log only) |
 | `notice_url` | str | Public notice URL |
@@ -106,7 +106,7 @@ All `*_ms` columns: UTC epoch milliseconds (nullable integer). Returns are fract
 | `trading_open_ms` | Int64 | First 1m candle on the listing market |
 | `ext_at_ann` | str | External venue used at announcement |
 | `ext_market` | str | External market symbol |
-| `already_trading_elsewhere` | bool | External venue had >=3 candles in 3h before announcement |
+| `already_trading_elsewhere` | bool | External venue had >=3 candles in 3h before announcement. Coinbase rows are always False because the check was skipped. See coinbase_ext_at_ann |
 | `start_lst_entry_ms` | Int64 | Entry candle open time |
 | `start_lst_entry_px` | float64 | Entry price (close of entry candle) |
 | `start_lst_entry_px_high` | float64 | Pessimistic entry price (high of entry candle) |
@@ -620,3 +620,17 @@ One row per USDT perpetual per venue per UTC day: `snapshot_date`, `snapshot_ms`
 
 ## bithumb_wayback_notices
 Every notice object found in Wayback captures of feed.bithumb.com/notice pages: `notice_id`, `title`, `category`, `published_kst` (Bithumb's `publicationDateTime`), `capture_url`, `capture_timestamp`.
+
+
+# v4 addition (collection_batch "v4", 2026-12-10)
+
+## coinbase_ext_at_ann
+One row per Coinbase event with an announcement time (226 of 234). The 8 without one have an `announcement` row in excluded_events. Built by `scripts/32_coinbase_ext_at_ann.py` with the `04_metrics.find_ext` rule that set `already_trading_elsewhere` for the other exchanges, from public 1m candles only. Coinbase is not counted as an external venue. A market delisted since then returns no candles, so it counts as not trading.
+| column | type | description |
+|---|---|---|
+| `event_id`, `symbol` | str | As in events_metrics |
+| `announcement_ms` | Int64 | events_metrics announcement time used for the 3 h window |
+| `ext_at_ann` | str | First venue in `binance`, `binance_perp`, `bybit`, `okx`, `bybit_perp`, `upbit`, `bithumb` with >=3 1m candles in the 3 h before the announcement. Null if none |
+| `ext_market` | str | Market symbol on that venue |
+| `already_trading_elsewhere` | bool | `ext_at_ann` is set |
+| `collection_batch` | str | `v4` |
