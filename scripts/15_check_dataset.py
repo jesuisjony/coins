@@ -1,7 +1,7 @@
 """Dataset checks: row_counts.json matches the files, every file in data/ is under 50 MB, *_ms columns are integers,
 event ids are unique, v1 rows equal the v1 commit except the documented official-time columns, and v1/v2 rows equal the v2
 publication (main commit f1cc253): shared tables row by row (dex_pool_status may only fill an empty liquidity_usd_at_ann),
-every other v1/v2 data file byte for byte, and each shared table's CSV equals its Parquet. *_ms values compare exactly. v3 tables must carry collection_batch = v3. Exit 1 on any failure."""
+every other v1/v2 data file byte for byte, and each shared table's CSV equals its Parquet. *_ms values compare exactly. v3 tables must carry collection_batch = v3, and the numbered scripts in scripts/ are exactly those README.md and STUDY_RUN_NOTES.md name. Exit 1 on any failure."""
 import sys, os, re, glob, json, subprocess, io, numpy as np, pandas as pd
 V1_COMMIT='e27214a'; V2_COMMIT='f1cc253'; LIMIT=50e6; ALLOWED={'announcement_ms','announcement_source','ann_source'}
 SHARED=['events','events_metrics','events_source_list','aggtrades_index','excluded_events','dex_pool_status']
@@ -69,5 +69,10 @@ for line in git('ls-tree','-r',V2_COMMIT,'data/').decode().splitlines():
     if name in SHARED or path in LIVE: continue
     if not os.path.exists(path): fail.append(f'{path}: removed since {V2_COMMIT}'); continue
     if git('hash-object',path).decode().strip()!=blob: fail.append(f'{path}: changed since {V2_COMMIT}')
+SCRIPT=re.compile(r'\b\d\d[a-z]?_\w+\.py\b')
+named=set(SCRIPT.findall(open('README.md').read()+open('STUDY_RUN_NOTES.md').read()))
+present={f for f in os.listdir('scripts') if SCRIPT.fullmatch(f)}
+fail+=[f'scripts/{f}: named in README.md or STUDY_RUN_NOTES.md but missing' for f in sorted(named-present)]
+fail+=[f'scripts/{f}: not named in README.md or STUDY_RUN_NOTES.md' for f in sorted(present-named)]
 print('\n'.join(fail) if fail else 'all dataset checks passed')
 sys.exit(1 if fail else 0)

@@ -7,6 +7,7 @@ Built 2026-11-13 by Lee for Jhonny. Re-run in order (Python 3.11+, `.venv` has r
 4. `scripts/04_metrics.py <Exchange> [threads]` -> `out/metrics_<Exchange>.csv` (1-min candles, public APIs, cached in `raw/cache/`).
 5. `scripts/05_simulate.py` TP/SL/time-stop grid -> `out/sim_trades.csv`; `scripts/05b_fast_entry.py` reaction-speed (1m) -> `out/fast_entry.csv`; `scripts/05c_tick_entry.py` tick-level (Binance aggTrades) -> `out/tick_entry.csv`.
 6. `scripts/06_analysis.py` -> `out/events_metrics.csv` (one row per event, all metrics) and `out/summary.json`.
+7. `scripts/07a_fetch_extra.py` (Korean perp status, candles and funding) and `scripts/07b_aggtrades.py` (aggTrades) -> `extra/`; `scripts/07c_coinsentry_latency.py` -> `extra/coinsentry_latency.parquet`; `scripts/07d_build_publish.py` assembles the v1 publication in `publish/`.
 
 Conventions: returns are net of 0.6% round trip (0.1% fee + 0.2% slippage per side). Base entry = close of the 1-min candle after the trigger minute (60–120 s delay); `_hi` columns = pessimistic fill at that candle's high.
 Entries: `ann_ext_` = at the announcement on an external venue where the coin already trades (order: Binance spot, Binance perp, Bybit spot, OKX spot, Bybit perp, Upbit, Bithumb, Coinbase); `start_lst_` = at trading start on the listing exchange; `start_ext_` = external venue at that trading start.

@@ -204,8 +204,17 @@ v3 rows carry `collection_batch = "v3"`. No v1 or v2 row changed. The only excep
 - **Symbol mapping**: Upbit's name-clash suffix "2" (MET2, META2, UP2, AMP2) is stripped to match external tickers, which may mismatch.
 
 ## Reproducing
-Use Python 3.11+ with `requests pandas numpy pyarrow`. Run `scripts/01`–`07` in order; `STUDY_RUN_NOTES.md` has the details.
+Use Python 3.11+ with `requests pandas numpy pyarrow websocket-client`, and run every script from the repo root with `.venv/bin/python`. Raw downloads and caches go to `raw/`, `out/` and `extra/`, which git ignores. `STUDY_RUN_NOTES.md` gives the arguments and outputs of each step. Run the stages in this order:
 
-`01_extract_alerts.py` needs private `WORKER_BASE_URL` and `WORKER_READ_TOKEN` env vars and is included for transparency only. Everything else uses public endpoints.
+1. **v1.** `01_extract_alerts.py`, `02a_upbit_notices.py`, `02b_cex_announcements.py`, `03_build_events.py`, `03b_coinbase_events.py`, `03c_merge_events.py`, `04_metrics.py`, `05_simulate.py`, `05b_fast_entry.py`, `05c_tick_entry.py` and `06_analysis.py`. Then `07a_fetch_extra.py`, `07b_aggtrades.py`, `07c_coinsentry_latency.py` and `07d_build_publish.py` assemble the v1 publication in `publish/`.
+   - `01_extract_alerts.py` needs the private `WORKER_BASE_URL` and `WORKER_READ_TOKEN` env vars and is included for transparency only. `07c_coinsentry_latency.py` reads its output, so it needs them too.
+   - `03_build_events.py` and `07c_coinsentry_latency.py` read Bithumb announcement times from `raw/clw_recent_announcements.json`, a copy of the CryptoListing.ws public archive that is not in the repo. Bithumb's own notice API returns only the latest 20 notices.
+2. **v2.** Copy the v1 tables from commit `e27214a` into `raw/v1`, then run `08a_upbit_notices_v2.py`, `08b_upbit_events_v2.py`, `08c_metrics_v2.py`, `08d_korean_market_v2.py`, `08e_spot_ticks_archive.py`, `09_hyperliquid.py`, `10a_coinbase_status.py`, `10b_binance_announcements_v2.py`, `10c_other_events_v2.py`, `10e_metrics_other_v2.py`, `10d_other_market_v2.py`, `08e_spot_ticks_archive.py` again, `11_dex.py`, `13_build_publish_v2.py` and `14_summary_v2.py`.
+3. **v3.** Copy the v2 publication from commit `f1cc253` into `raw/v2pub`, then run `18_book_depth_archive.py`, `20_cex_announcements_v3.py`, `21_events_v3.py`, `26_market_v3.py`, `08e_spot_ticks_archive.py`, `19_funding_v3.py`, `18_book_depth_archive.py` again, `22_bithumb_wayback.py`, `28_bithumb_events_v3.py`, `23_delisted_daily.py`, `24_dex_swaps.py`, `27_suspect_ticks.py`, `29_build_publish_v3.py` and `30_summary_v3.py`. The v3 build also publishes the poll logs and perp limits that stage 4 collects.
+4. **Pollers.** `12_upbit_poll.py`, `16_binance_poll.py` and `17_bithumb_poll.py` run continuously, and `25_perp_limits_snapshot.py` runs once per UTC day. They record only what happens while they run, so their rows cannot be rebuilt later. `31_paper_run.py` paper-trades the listing notices in their logs, offline.
+5. **Coinbase listings already trading.** `32_coinbase_ext_at_ann.py` writes `data/coinbase_ext_at_ann` from the published `data/events_metrics.parquet`.
+6. **Final report.** `20_final_a_korean.py` through `20_final_z_report.py`, in name order. They read only `data/` and make no network call.
+
+`15_check_dataset.py` must then print `all dataset checks passed`. `./scripts/verify.sh` runs it with the tests, as CI does.
 
 Exchange data belongs to the respective exchanges; check their terms before commercial use.
