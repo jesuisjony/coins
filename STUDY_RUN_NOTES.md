@@ -63,7 +63,7 @@ The collection host so far is a laptop in South America, about 0.4–0.6 s from 
    ```
    .venv/bin/python scripts/31_paper_run.py
    ```
-   `--data`, `--books` and `--ledger` override the default paths `data`, `raw/forward/book` and `out/paper_ledger.jsonl`.
+   `--data`, `--books` and `--ledger` override the default paths `data`, `raw/forward/book` and `out/paper_ledger.jsonl`. Pass `--whale-config` to send each simulated entry to Whale as a `swap` command with `mode: "paper"` and record Whale's simulated fill next to the local simulation while keeping the ledger and PnL in this repo; `mode: "live"` is refused.
 2. For each listing notice and symbol, it enters at the first book mid at or after the later of the notice time plus the delay and `first_seen_ms`. It exits at the first mid at or after the entry plus the hold, and subtracts the study's round-trip cost (`COST` in `scripts/final_common.py`). It prices Binance spot, else the USD-M perp.
 3. The delay and hold come from `scripts/final_reference_values.csv`: the `L` and `hold_min` filters of `Upbit KRW tick 1 s 5 min: median`, `Bithumb official tick 1 s 5 min: median` and `Binance spot prior perp tick 1 s: median`.
 4. Each trade is appended to the ledger once, keyed by exchange, notice and symbol, so a rerun adds only new trades. A notice with no symbol or no entry or exit mid is skipped and counted.

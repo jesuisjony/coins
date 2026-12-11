@@ -2,6 +2,7 @@ import argparse, csv, json, os, statistics, sys
 import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from final_common import COST
+from whale_adapter import load_whale_adapter
 
 REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'final_reference_values.csv')
 EXCHANGES = {
@@ -75,7 +76,7 @@ def key(t):
     return (t['exchange'], t['notice_id'], t['symbol'])
 
 
-def run(data_dir, book_dir, ledger_path, reference_path=REFERENCE):
+def run(data_dir, book_dir, ledger_path, reference_path=REFERENCE, whale=None):
     params = playbook(reference_path)
     ledger = []
     if os.path.exists(ledger_path):
@@ -93,6 +94,8 @@ def run(data_dir, book_dir, ledger_path, reference_path=REFERENCE):
             if t is None:
                 skipped[n['exchange']] += 1
                 continue
+            if whale is not None:
+                t['whale_fill'] = whale.swap_entry(t)
             added.append(t)
             done.add(key(t))
     if added:
@@ -112,8 +115,10 @@ def main():
     p.add_argument('--data', default='data')
     p.add_argument('--books', default='raw/forward/book')
     p.add_argument('--ledger', default='out/paper_ledger.jsonl')
+    p.add_argument('--whale-config')
     a = p.parse_args()
-    added, summary = run(a.data, a.books, a.ledger)
+    whale = load_whale_adapter(a.whale_config) if a.whale_config else None
+    added, summary = run(a.data, a.books, a.ledger, whale=whale)
     print(f'new paper trades: {len(added)}')
     print(f"{'exchange':<10}{'trades':>8}{'median net %':>14}{'skipped':>9}")
     for ex, s in summary.items():
