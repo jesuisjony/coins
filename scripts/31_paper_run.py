@@ -1,22 +1,24 @@
-import argparse, csv, json, os, statistics, sys
+import argparse, csv, json, os, re, statistics, sys
 import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from final_common import COST
 
 REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'final_reference_values.csv')
+VENUES = ('binance_spot', 'binance_perp')
+ENTRY_WINDOW_MS = 90_000
+EXIT_WINDOW_MS = 5 * 60_000
 EXCHANGES = {
     'upbit': dict(log='upbit_poll_log.csv', id='notice_id', notice='notice_first_listed_ms',
-                  reference='Upbit KRW tick 1 s 5 min: median'),
+                  reference='Upbit KRW tick 1 s 5 min: median', venues=VENUES),
     'bithumb': dict(log='bithumb_poll_log.csv', id='pc_url', notice='published_ms',
-                    reference='Bithumb official tick 1 s 5 min: median'),
+                    reference='Bithumb official tick 1 s 5 min: median', venues=VENUES),
     'binance': dict(log='binance_poll_log.csv', id='code', notice='release_date_ms',
-                    reference='Binance spot prior perp tick 1 s: median'),
+                    reference='Binance spot prior perp tick 1 s: median', venues=('binance_perp',)),
 }
-VENUES = ('binance_spot', 'binance_perp')
 
 
 def playbook(reference_path=REFERENCE):
-    with open(reference_path) as f:
+    with open(reference_path, encoding='utf-8') as f:
         rows = {r['item']: r for r in csv.DictReader(f)}
     out = {}
     for ex, spec in EXCHANGES.items():
@@ -25,62 +27,166 @@ def playbook(reference_path=REFERENCE):
     return out
 
 
+def eligible_symbols(exchange, title, symbols):
+    title = title or ''
+    if exchange == 'upbit':
+        if '거래지원 종료' in title or '유의' in title:
+            return None
+        per = re.findall(r'\(([A-Z0-9]{1,12})\)\(([^)]*마켓)\)', title)
+        if per:
+            krw_syms = set()
+            all_per = set()
+            for sym, mk in per:
+                aliases = {sym, re.sub(r'(?<=[A-Z])2$', '', sym)}
+                all_per |= aliases
+                if re.search(r'\bKRW\b', mk):
+                    krw_syms |= aliases
+            filtered = [s for s in symbols if s in krw_syms or s not in all_per]
+            return filtered if (filtered or not symbols) else None
+        markets = {m for m in ('KRW', 'BTC', 'USDT') if re.search(rf'\b{m}\b', title)}
+        if markets and 'KRW' not in markets:
+            return None
+    elif exchange == 'bithumb':
+        clauses = list(re.finditer(r'(원화|\b(?:KRW|BTC|USDT)\b)\s*마켓', title))
+        if clauses:
+            krw_syms, non_krw_syms, pos = set(), set(), 0
+            for m in clauses:
+                seg_syms = set(re.findall(r'\(([A-Z0-9]{1,12})\)', title[pos:m.start()]))
+                if m.group(1) in ('원화', 'KRW'):
+                    krw_syms |= seg_syms
+                else:
+                    non_krw_syms |= seg_syms
+                pos = m.end()
+            if krw_syms or non_krw_syms:
+                filtered = [s for s in symbols if s in krw_syms]
+                return filtered if (filtered or not symbols) else None
+        has_krw = bool(re.search(r'원화|\bKRW\b', title))
+        has_other = bool(re.search(r'\b(?:BTC|USDT)\b', title))
+        if has_other and not has_krw:
+            return None
+    elif exchange == 'binance':
+        if title.startswith('Binance Futures') or 'RWUSD' in title or 'bStocks' in title:
+            return None
+    return symbols
+
+
+def parse_int(val):
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        return int(s)
+    except ValueError:
+        try:
+            f = float(s)
+            return int(f) if f.is_integer() else None
+        except ValueError:
+            return None
+
+
 def notices(data_dir):
     for ex, spec in EXCHANGES.items():
         path = os.path.join(data_dir, spec['log'])
         if not os.path.exists(path):
             continue
-        with open(path) as f:
+        with open(path, encoding='utf-8') as f:
             rows = list(csv.DictReader(f))
+        parsed = []
         for r in rows:
-            if r['is_listing'] != 'True':
+            if str(r.get('is_listing', '')).strip().lower() != 'true':
                 continue
-            yield dict(exchange=ex, notice_id=r[spec['id']], event_id=r['forward_event_id'],
-                       symbols=[s for s in r['symbols'].split('|') if s],
-                       notice_ms=int(r[spec['notice']]), first_seen_ms=int(r['first_seen_ms']))
+            raw_symbols = list(dict.fromkeys(s.strip() for s in (r.get('symbols') or '').split('|') if s.strip()))
+            symbols = eligible_symbols(ex, r.get('title', ''), raw_symbols)
+            if symbols is None:
+                continue
+            event_id = (r.get('book_capture_event_id') or '').strip() or (r.get('forward_event_id') or '').strip()
+            parsed.append(dict(exchange=ex, notice_id=(r.get(spec['id']) or '').strip(), event_id=event_id,
+                               symbols=symbols, notice_ms=parse_int(r.get(spec['notice'])),
+                               first_seen_ms=parse_int(r.get('first_seen_ms'))))
+        parsed.sort(key=lambda n: (n['notice_ms'] is None, n['notice_ms'] or 0,
+                                   n['first_seen_ms'] is None, n['first_seen_ms'] or 0, n['notice_id']))
+        yield from parsed
 
 
-def mids(book_dir, event_id, symbol):
-    for venue in VENUES:
+def mids(book_dir, event_id, symbol, venues=VENUES):
+    if not event_id or not symbol:
+        return None, None
+    for venue in venues:
         path = os.path.join(book_dir, f'{event_id}_{venue}_{symbol}USDT.parquet')
         if not os.path.exists(path):
             continue
-        top = pd.read_parquet(path).query('level == 1').pivot_table(index='timestamp_ms', columns='side', values='price')
+        df = pd.read_parquet(path)
+        if not len(df) or not {'timestamp_ms', 'side', 'level', 'price'} <= set(df.columns):
+            continue
+        lvl1 = df[df['level'] == 1]
+        if not len(lvl1):
+            continue
+        top = lvl1.pivot_table(index='timestamp_ms', columns='side', values='price', aggfunc='last')
         if {'bid', 'ask'} <= set(top.columns):
-            top = top.dropna()
-            return venue, ((top['bid'] + top['ask']) / 2).sort_index()
+            top = top[['bid', 'ask']].dropna()
+            top = top[(top['bid'] > 0) & (top['ask'] > 0) & (top['bid'] <= top['ask'])]
+            if len(top):
+                return venue, ((top['bid'] + top['ask']) / 2).sort_index()
     return None, None
 
 
-def first_at_or_after(series, ts):
+def first_at_or_after(series, ts, max_ts=None):
     later = series[series.index >= ts]
+    if max_ts is not None:
+        later = later[later.index <= max_ts]
     return (int(later.index[0]), float(later.iloc[0])) if len(later) else None
 
 
 def paper_trade(notice, symbol, params, book_dir):
-    venue, series = mids(book_dir, notice['event_id'], symbol)
-    if series is None:
+    if notice['notice_ms'] is None or notice['first_seen_ms'] is None:
         return None
-    entry = first_at_or_after(series, max(notice['notice_ms'] + params['delay_ms'], notice['first_seen_ms']))
-    exit_ = entry and first_at_or_after(series, entry[0] + params['hold_ms'])
-    if not exit_:
-        return None
-    return dict(exchange=notice['exchange'], notice_id=notice['notice_id'], event_id=notice['event_id'],
-                symbol=symbol, venue=venue, notice_ms=notice['notice_ms'], first_seen_ms=notice['first_seen_ms'],
-                entry_ms=entry[0], entry_price=entry[1], exit_ms=exit_[0], exit_price=exit_[1],
-                cost=COST, net_return=exit_[1] / entry[1] - 1 - COST)
+    venues = EXCHANGES[notice['exchange']].get('venues', VENUES)
+    entry_target = max(notice['notice_ms'] + params['delay_ms'], notice['first_seen_ms'])
+    entry_max = notice['notice_ms'] + ENTRY_WINDOW_MS
+    for venue in venues:
+        found_venue, series = mids(book_dir, notice['event_id'], symbol, venues=(venue,))
+        if series is None:
+            continue
+        entry = first_at_or_after(series, entry_target, entry_max)
+        if not entry or entry[1] <= 0:
+            continue
+        exit_target = entry[0] + params['hold_ms']
+        exit_ = first_at_or_after(series, exit_target, exit_target + EXIT_WINDOW_MS)
+        if not exit_ or exit_[1] <= 0:
+            continue
+        return dict(exchange=notice['exchange'], notice_id=notice['notice_id'], event_id=notice['event_id'],
+                    symbol=symbol, venue=found_venue, notice_ms=notice['notice_ms'], first_seen_ms=notice['first_seen_ms'],
+                    entry_ms=entry[0], entry_price=entry[1], exit_ms=exit_[0], exit_price=exit_[1],
+                    cost=COST, net_return=exit_[1] / entry[1] - 1 - COST)
+    return None
 
 
 def key(t):
     return (t['exchange'], t['notice_id'], t['symbol'])
 
 
+def load_ledger(ledger_path):
+    if not os.path.exists(ledger_path):
+        return []
+    ledger, seen = [], set()
+    with open(ledger_path, encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            t = json.loads(line)
+            k = key(t)
+            if k not in seen:
+                seen.add(k)
+                ledger.append(t)
+    return ledger
+
+
 def run(data_dir, book_dir, ledger_path, reference_path=REFERENCE):
     params = playbook(reference_path)
-    ledger = []
-    if os.path.exists(ledger_path):
-        with open(ledger_path) as f:
-            ledger = [json.loads(line) for line in f]
+    ledger = load_ledger(ledger_path)
     done = {key(t) for t in ledger}
     added, skipped = [], {ex: 0 for ex in EXCHANGES}
     for n in notices(data_dir):
@@ -97,8 +203,8 @@ def run(data_dir, book_dir, ledger_path, reference_path=REFERENCE):
             done.add(key(t))
     if added:
         os.makedirs(os.path.dirname(ledger_path) or '.', exist_ok=True)
-        with open(ledger_path, 'a') as f:
-            f.writelines(json.dumps(t, ensure_ascii=False) + '\n' for t in added)
+        with open(ledger_path, 'a', encoding='utf-8') as f:
+            f.writelines(json.dumps(t, ensure_ascii=False, sort_keys=True) + '\n' for t in added)
     summary = {}
     for ex in EXCHANGES:
         rets = [t['net_return'] for t in ledger + added if t['exchange'] == ex]

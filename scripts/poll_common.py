@@ -14,17 +14,19 @@ class CsvLog:
     def __init__(self,path,cols):
         self.path,self.cols=path,cols
         if os.path.exists(path):
-            rows=list(csv.DictReader(open(path)))
-            head=open(path).readline().strip().split(',')
+            with open(path,encoding='utf-8') as f:
+                head=f.readline().strip().split(',')
+                f.seek(0)
+                rows=list(csv.DictReader(f))
             if head!=cols:
-                with open(path,'w',newline='') as f:
+                with open(path,'w',newline='',encoding='utf-8') as f:
                     w=csv.DictWriter(f,fieldnames=cols); w.writeheader(); [w.writerow({c:r.get(c,'') for c in cols}) for r in rows]
             self.rows=rows
         else:
-            with open(path,'w',newline='') as f: csv.writer(f).writerow(cols)
+            with open(path,'w',newline='',encoding='utf-8') as f: csv.writer(f).writerow(cols)
             self.rows=[]
     def append(self,row):
-        with open(self.path,'a',newline='') as f: csv.DictWriter(f,fieldnames=self.cols).writerow({c:row.get(c,'') for c in self.cols})
+        with open(self.path,'a',newline='',encoding='utf-8') as f: csv.DictWriter(f,fieldnames=self.cols).writerow({c:row.get(c,'') for c in self.cols})
 
 def rtt(url):
     t0=time.time()
@@ -37,7 +39,9 @@ def binance_probes():
 
 def _rest_depth(venue,sym):
     url=('https://api.binance.com/api/v3/depth' if venue=='binance_spot' else 'https://fapi.binance.com/fapi/v1/depth')+f'?symbol={sym}&limit=100'
-    r=S.get(url,timeout=5); ts=now()
+    try: r=S.get(url,timeout=5)
+    except requests.RequestException as e: return [],f'rest error: {type(e).__name__}'
+    ts=now()
     if r.status_code!=200: return [],f'rest {r.status_code}'
     d=r.json()
     rows=[dict(timestamp_ms=ts,source='rest_depth_limit100',side=s,level=i+1,price=float(p),qty=float(q))
@@ -57,8 +61,7 @@ def _ws_depth(venue,sym,seconds,rows):
         ws=websocket.WebSocketApp(host+sym.lower()+'@depth20@100ms',on_message=on_msg)
         ws.run_forever(ping_interval=20,ping_timeout=10)
 
-def capture_books(event_id,symbols,seconds=300):
-    """Non-blocking: one thread per Binance spot and USD-M perp market of each symbol."""
+def capture_books(event_id,symbols,seconds=330):
     os.makedirs(BOOK_DIR,exist_ok=True)
     def work(venue,sym):
         started=now(); rest,status=_rest_depth(venue,sym)
@@ -66,12 +69,17 @@ def capture_books(event_id,symbols,seconds=300):
         if status=='ok': _ws_depth(venue,sym,seconds,ws)
         df=pd.DataFrame(rest+ws)
         meta=dict(event_id=event_id,venue=venue,market=sym,rest_status=status,started_at_ms=started,captured_at_ms=now(),rows=len(df))
+        base=os.path.join(BOOK_DIR,f'{event_id}_{venue}_{sym}')
         if len(df):
             df.insert(0,'event_id',event_id); df.insert(1,'venue',venue); df.insert(2,'market',sym)
-            df.to_parquet(f'{BOOK_DIR}/{event_id}_{venue}_{sym}.parquet',index=False)
-        json.dump(meta,open(f'{BOOK_DIR}/{event_id}_{venue}_{sym}.json','w'))
+            tmp=f'{base}.parquet.tmp'
+            df.to_parquet(tmp,index=False)
+            os.replace(tmp,f'{base}.parquet')
+        tmp_meta=f'{base}.json.tmp'
+        with open(tmp_meta,'w',encoding='utf-8') as f: json.dump(meta,f)
+        os.replace(tmp_meta,f'{base}.json')
         log('book',event_id,venue,sym,status,len(df),'rows')
-    for s in symbols:
+    for s in dict.fromkeys(symbols):
         for venue in ('binance_spot','binance_perp'):
             threading.Thread(target=work,args=(venue,s+'USDT'),daemon=True).start()
 

@@ -15,8 +15,9 @@ def fetch():
 def is_listing(a): return bool(re.match(r'(Binance Will List|Introducing .* on Binance (HODLer|Launchpool|Megadrop)|Binance Futures Will Launch)',a['title']))
 def symbols_of(a):
     t=a['title']
-    if t.startswith('Binance Futures'): return [s for s in re.findall(r'\b([A-Z0-9]{2,15})USDT\b',t)]
-    return [s for s in re.findall(r'\(([A-Z0-9]{2,15})\)',t)]
+    if t.startswith('Binance Futures'): raw=re.findall(r'\b([A-Z0-9]{2,15})USDT\b',t)
+    else: raw=[s for s in re.findall(r'\(([A-Z0-9]{2,15})\)',t) if not s.isdigit()]
+    return list(dict.fromkeys(raw))
 def to_row(a,ts,el):
     rd=int(a['releaseDate'])
     return dict(code=a['code'],title=a['title'],first_seen_ms=ts,release_date_ms=rd,seen_minus_release_ms=ts-rd,forward_event_id=f"FB{a['code'][:12]}")
