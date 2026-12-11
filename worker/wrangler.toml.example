@@ -1,0 +1,22 @@
+# Copy to wrangler.toml (git-ignored) and fill in the placeholders. Never commit the filled-in file.
+name = "<WORKER_NAME>"
+main = "worker.js"
+compatibility_date = "<YYYY-MM-DD>"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "<D1_DATABASE_NAME>"
+database_id = "<D1_DATABASE_ID>"
+
+[vars]
+# ISO 8601 timestamps with an offset. Forwarding stops at FORWARD_UNTIL.
+FORWARD_UNTIL = "<ISO_TIMESTAMP>"
+# Optional pause window: events are still stored and answered, never forwarded.
+PAUSE_FROM = ""
+PAUSE_UNTIL = ""
+
+# Set these as Worker secrets, never as plain vars in a committed file:
+#   wrangler secret put PATH_CA            # URL path for the first webhook sender, e.g. /<random-string>
+#   wrangler secret put PATH_CS            # URL path for the second webhook sender
+#   wrangler secret put READ_TOKEN_SHA256  # sha256 hex digest of the bearer token that may call /read and /admin/*
+#   wrangler secret put CONFIG_ENC_KEY     # base64 of 32 random bytes; encrypts the stored forwarding config

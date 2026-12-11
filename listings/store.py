@@ -1,0 +1,109 @@
+"""SQLite ledger: one row per CoinSentry event carrying its trade state, plus per-stage latency stamps.
+
+Only the daemon's loop thread writes while `watch` runs. CLI `ingest` and `report` may run next to it:
+WAL mode lets them read and write without blocking the loop for long."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+from . import latency
+from .core import Event
+
+STATES = ("pending", "waiting_first_krw_trade", "open", "closed", "stopped", "skipped")
+ACTIVE = ("pending", "waiting_first_krw_trade", "open")
+DONE = ("closed", "stopped")
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS trades (
+  id TEXT PRIMARY KEY,
+  exchange TEXT, event TEXT, symbol TEXT, pairs TEXT,
+  detected_ms INTEGER NOT NULL, recv_ms INTEGER NOT NULL, raw TEXT, ingested_ms INTEGER,
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ({",".join(repr(s) for s in STATES)})),
+  reason TEXT,
+  market TEXT, first_trade_ms INTEGER, anchor_ms INTEGER, entry_ms INTEGER,
+  executor TEXT, entry_px REAL, qty REAL,
+  mark_px REAL, last_px REAL, slippage_proxy_pct REAL, entry_lag_s REAL,
+  exit_ms INTEGER, exit_px REAL, exit_reason TEXT,
+  gross_pct REAL, funding_pct REAL, net_pct REAL,
+  updated_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS latency (
+  trade_id TEXT NOT NULL, stage TEXT NOT NULL, wall_ms REAL NOT NULL, mono_ns INTEGER NOT NULL, run TEXT NOT NULL,
+  PRIMARY KEY (trade_id, stage)
+);
+"""
+
+
+def state_dir(env=os.environ) -> Path:
+    return Path(env.get("LISTINGS_STATE_DIR") or "./state")
+
+
+class Store:
+    def __init__(self, path: Path | str):
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(str(path), timeout=5)
+        self.db.row_factory = sqlite3.Row
+        # WAL with synchronous=NORMAL survives a process crash and keeps a commit off fsync, which
+        # matters because the decision stamp is committed between the decision and the order.
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=NORMAL")
+        # An automatic checkpoint runs inside whichever commit crosses the page limit, which can be
+        # the decision stamp (measured: 4 to 21 ms). The engine checkpoints between entries instead;
+        # SQLite also checkpoints when the last connection closes.
+        self.db.execute("PRAGMA wal_autocheckpoint=0")
+        self.db.executescript(SCHEMA)
+        self.db.commit()
+
+    @classmethod
+    def open(cls, directory: Path) -> "Store":
+        return cls(directory / "listings.sqlite3")
+
+    def insert_event(self, ev: Event, raw: dict, now_ms: int) -> bool:
+        cur = self.db.execute(
+            "INSERT OR IGNORE INTO trades (id, exchange, event, symbol, pairs, detected_ms, recv_ms, raw, ingested_ms, updated_ms)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (ev.id, ev.exchange, ev.event, ev.symbol, "|".join(ev.pairs), ev.detected_ms, ev.recv_ms,
+             json.dumps(raw, sort_keys=True), now_ms, now_ms))
+        self.db.commit()
+        return cur.rowcount == 1
+
+    def rows(self, states: tuple[str, ...] = STATES) -> list[dict]:
+        q = f"SELECT * FROM trades WHERE state IN ({','.join('?' * len(states))}) ORDER BY recv_ms, id"
+        return [dict(r) for r in self.db.execute(q, states)]
+
+    def get(self, trade_id: str) -> dict:
+        return dict(self.db.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone())
+
+    def stamp(self, trade_id: str, stage: str, wall_ms: float, mono_ns: int, run: str = latency.RUN) -> None:
+        verb = "INSERT OR IGNORE" if stage in latency.FIRST_WINS else "INSERT OR REPLACE"
+        self.db.execute(f"{verb} INTO latency (trade_id, stage, wall_ms, mono_ns, run) VALUES (?,?,?,?,?)",
+                        (trade_id, stage, wall_ms, mono_ns, run))
+        self.db.commit()
+
+    def checkpoint(self) -> None:
+        self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+
+    def has_stage(self, trade_id: str, stage: str) -> bool:
+        return self.db.execute("SELECT 1 FROM latency WHERE trade_id = ? AND stage = ?", (trade_id, stage)).fetchone() is not None
+
+    def stamps(self) -> dict[str, dict[str, dict]]:
+        out: dict[str, dict[str, dict]] = {}
+        for r in self.db.execute("SELECT l.* FROM latency l LEFT JOIN trades t ON t.id = l.trade_id"
+                                 " ORDER BY t.recv_ms, l.trade_id, l.wall_ms"):
+            out.setdefault(r["trade_id"], {})[r["stage"]] = dict(r)
+        return out
+
+    def close(self) -> None:
+        self.db.close()
+
+    def update(self, trade_id: str, now_ms: int, **fields) -> dict:
+        fields["updated_ms"] = now_ms
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.db.execute(f"UPDATE trades SET {cols} WHERE id = ?", (*fields.values(), trade_id))
+        self.db.commit()
+        return self.get(trade_id)
