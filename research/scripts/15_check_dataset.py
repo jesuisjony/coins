@@ -7,7 +7,10 @@ V1_COMMIT='e27214a'; V2_COMMIT='f1cc253'; LIMIT=50e6; ALLOWED={'announcement_ms'
 SHARED=['events','events_metrics','events_source_list','aggtrades_index','excluded_events','dex_pool_status']
 LIVE={'data/upbit_poll_log.csv','data/summary.json'}
 fail=[]
-git=lambda *a: subprocess.run(['git',*a],capture_output=True,check=True).stdout
+RESEARCH=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT=subprocess.run(['git','-C',RESEARCH,'rev-parse','--show-toplevel'],capture_output=True,check=True).stdout.decode().strip()
+os.chdir(RESEARCH)
+git=lambda *a: subprocess.run(['git','-C',ROOT,*a],capture_output=True,check=True).stdout
 counts=json.load(open('row_counts.json'))
 for f in glob.glob('data/*'):
     if os.path.getsize(f)>LIMIT: fail.append(f'{f} is {os.path.getsize(f)/1e6:.1f} MB')
@@ -68,7 +71,7 @@ for line in git('ls-tree','-r',V2_COMMIT,'data/').decode().splitlines():
     meta,path=line.split('\t'); blob=meta.split()[2]; name=os.path.basename(path).split('.')[0]
     if name in SHARED or path in LIVE: continue
     if not os.path.exists(path): fail.append(f'{path}: removed since {V2_COMMIT}'); continue
-    if git('hash-object',path).decode().strip()!=blob: fail.append(f'{path}: changed since {V2_COMMIT}')
+    if git('hash-object',os.path.join(RESEARCH,path)).decode().strip()!=blob: fail.append(f'{path}: changed since {V2_COMMIT}')
 SCRIPT=re.compile(r'\b\d\d[a-z]?_\w+\.py\b')
 named=set(SCRIPT.findall(open('README.md').read()+open('STUDY_RUN_NOTES.md').read()))
 present={f for f in os.listdir('scripts') if SCRIPT.fullmatch(f)}

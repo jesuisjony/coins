@@ -5,3 +5,17 @@ extra/
 .env
 *.env
 __pycache__/
+*.pyc
+state/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+drop/
+*.log
+_sources/
+worker/wrangler.toml
+worker/deploy*.js
+.dev.vars
+.worker-read-token
+webhook-paths.json
+STRATEGY.md

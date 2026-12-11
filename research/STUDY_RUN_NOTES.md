@@ -14,7 +14,7 @@ Entries: `ann_ext_` = at the announcement on an external venue where the coin al
 Limits: survivorship (delisted Upbit/Bithumb/Coinbase markets return no candles), Bithumb only Apr–Nov 2026, Binance perp aggTrades not returned so tick test is Binance-spot-only, 1-min candles cannot resolve sub-minute fills except in the tick test.
 
 # v2 collection (2026-11-13)
-Run from the repo root with `.venv/bin/python` (requests pandas numpy pyarrow). Raw downloads and caches go to `raw/`, `out/` and `extra/` (git-ignored).
+Run from the `research/` directory with `.venv/bin/python` (requests pandas numpy pyarrow). Raw downloads and caches go to `raw/`, `out/` and `extra/` (git-ignored).
 0. `mkdir -p raw/v1 && for t in events events_metrics events_source_list korean_perp_status aggtrades_index excluded_events; do git show e27214a:data/$t.parquet > raw/v1/$t.parquet; done`. The v2 scripts read v1 from these copies, never from `data/`.
 1. `scripts/08a_upbit_notices_v2.py` (all Upbit trade notices), then `scripts/08b_upbit_events_v2.py` (listing events 2024-01-01..2025-10-31, one row per symbol, market type and notice, so relistings stay separate events).
 2. `scripts/08c_metrics_v2.py` runs the v1 `04_metrics.run` on the Upbit v2 events.
@@ -27,7 +27,7 @@ Run from the repo root with `.venv/bin/python` (requests pandas numpy pyarrow). 
 9. `scripts/15_check_dataset.py` is the local check. It verifies row counts, the 50 MB limit, integer `*_ms` columns, unique event ids, and that v1 rows equal commit e27214a apart from the documented announcement-time replacements.
 
 # v3 collection (2026-11-13)
-Run from the repo root with `.venv/bin/python` (requests pandas numpy pyarrow websocket-client). Raw downloads and caches go to `raw/`, `out/` and `extra/` (git-ignored). The v3 build reads the v2 publication from `raw/v2pub` (copied from main commit f1cc253), never from `data/`.
+Run from the `research/` directory with `.venv/bin/python` (requests pandas numpy pyarrow websocket-client). Raw downloads and caches go to `raw/`, `out/` and `extra/` (git-ignored). The v3 build reads the v2 publication from `raw/v2pub` (copied from main commit f1cc253), never from `data/`.
 1. Forward pollers (keep running): `scripts/12_upbit_poll.py`, `scripts/16_binance_poll.py`, `scripts/17_bithumb_poll.py`, sharing `scripts/poll_common.py`. Each logs new notices with `first_seen_ms`, `region`, `poll_interval_s` and `http_elapsed_ms`. On a listing notice each one also records Binance spot and USD-M `time` round trips and starts a book capture (REST depth, then 5 minutes of `depth20@100ms`) into `raw/forward/book/`.
 2. `scripts/18_book_depth_archive.py`: USD-M `bookDepth` bands from data.binance.vision around every Binance-perp tick window (run again after step 5 so v3 windows are included).
 3. `scripts/20_cex_announcements_v3.py` (OKX and Bybit announcements back to 2024), then `scripts/21_events_v3.py` (v3 events and v1 `04_metrics.run`).
@@ -51,23 +51,9 @@ The collection host so far is a laptop in South America, about 0.4–0.6 s from 
    .venv/bin/python scripts/17_bithumb_poll.py --region "$R" --interval 1.0 >> out/17_poll.log 2>&1
    ```
    Measured limits: Upbit returned 429 at about 4 requests per second, so keep it at 0.5 s or slower. Binance's CMS list answered 429 on a third of polls at 1 s, so use 3 s. Bithumb ran clean at 1 s.
-4. Add a daily cron for the perp limits: `5 0 * * * cd ~/coins && .venv/bin/python scripts/25_perp_limits_snapshot.py >> out/25.log 2>&1`.
+4. Add a daily cron for the perp limits: `5 0 * * * cd ~/lee/research && .venv/bin/python scripts/25_perp_limits_snapshot.py >> out/25.log 2>&1`.
 5. Every week, copy `data/*_poll_log.csv`, `data/perp_limits_snapshots.csv` and `raw/forward/book/` back, rerun the v3 build, and commit on a `chore/` branch through a PR (never directly to main).
 6. Each log line has a UTC timestamp, and every 10 minutes the poller writes a heartbeat with poll and error counts. A gap in heartbeats means the poller was down for that interval, so treat no rows in that gap as "not observed", not "no notice".
-
-## Paper run
-
-`scripts/31_paper_run.py` paper-trades the fast long from the final report on every listing notice in the poll logs. It places no order, holds no key and makes no network call.
-
-1. Run it after the pollers have written `data/*_poll_log.csv` and `raw/forward/book/`, from the repo root:
-   ```
-   .venv/bin/python scripts/31_paper_run.py
-   ```
-   `--data`, `--books` and `--ledger` override the default paths `data`, `raw/forward/book` and `out/paper_ledger.jsonl`. Pass `--whale-config` to send each simulated entry to Whale as a `swap` command with `mode: "paper"` and record Whale's simulated fill next to the local simulation while keeping the ledger and PnL in this repo; `mode: "live"` is refused.
-2. For each listing notice and symbol, it enters at the first book mid at or after the later of the notice time plus the delay and `first_seen_ms`. It exits at the first mid at or after the entry plus the hold, and subtracts the study's round-trip cost (`COST` in `scripts/final_common.py`). It prices Binance spot, else the USD-M perp.
-3. The delay and hold come from `scripts/final_reference_values.csv`: the `L` and `hold_min` filters of `Upbit KRW tick 1 s 5 min: median`, `Bithumb official tick 1 s 5 min: median` and `Binance spot prior perp tick 1 s: median`.
-4. Each trade is appended to the ledger once, keyed by exchange, notice and symbol, so a rerun adds only new trades. A notice with no symbol or no entry or exit mid is skipped and counted.
-5. It prints, by exchange, the trades in the ledger, their median net return, and the notices skipped for missing prices in this run.
 
 ## Final report
 
